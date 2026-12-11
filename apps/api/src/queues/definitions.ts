@@ -1,5 +1,6 @@
 import type { DefaultJobOptions, RateLimiterOptions } from 'bullmq';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 
 /**
  * Every queue, its jobs and their payload schemas. Payloads are validated when a job is
@@ -65,9 +66,9 @@ export const DEFAULT_JOB_OPTIONS: DefaultJobOptions = {
   attempts: 6,
   // 1s, 2s, 4s, 8s, 16s (+/- 50% jitter so retries from a burst of failures spread out).
   backoff: { type: 'exponential', delay: 1_000, jitter: 0.5 },
-  removeOnComplete: { age: 24 * 3600, count: 5_000 },
+  removeOnComplete: { age: 24 * 3600, count: env.QUEUE_KEEP_COMPLETED },
   // Failed jobs are kept for a week for inspection; the DLQ keeps its own copy.
-  removeOnFail: { age: 7 * 24 * 3600, count: 20_000 },
+  removeOnFail: { age: 7 * 24 * 3600, count: env.QUEUE_KEEP_FAILED },
 };
 
 export interface WorkerConfig {

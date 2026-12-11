@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "cd ../.. && npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/proxy.ts": { "maxDuration": 300 }
+  },
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/proxy?__upstream=/:path*" },
+    { "source": "/admin/queues", "destination": "/api/proxy?__upstream=/admin/queues" },
+    { "source": "/admin/queues/:path*", "destination": "/api/proxy?__upstream=/admin/queues/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

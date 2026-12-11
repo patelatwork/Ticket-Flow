@@ -36,6 +36,9 @@ const EnvSchema = z.object({
   // ---- Redis / queues (Phase 2) ----
   REDIS_URL: z.url().default('redis://localhost:6379'),
   QUEUE_PREFIX: z.string().min(1).default('tf'),
+  /** Finished jobs kept in Redis for inspection. Lower them on small Redis plans (e.g. 30 MB). */
+  QUEUE_KEEP_COMPLETED: z.coerce.number().int().min(0).max(1_000_000).default(5_000),
+  QUEUE_KEEP_FAILED: z.coerce.number().int().min(0).max(1_000_000).default(20_000),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(60_000).default(500),
   OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
   /** A claimed-but-not-dispatched outbox row becomes claimable again after this lease. */
@@ -64,6 +67,13 @@ const EnvSchema = z.object({
 
   // ---- Tickets / notifications (Phase 4) ----
   TICKET_QR_SECRET: z.string().min(32).default('dev-only-qr-secret-change-me-0123456789abcdef'),
+  /** s3 (MinIO locally, or any S3-compatible store) | cloudinary (the free hosted deployment). */
+  STORAGE_DRIVER: z.enum(['s3', 'cloudinary']).default('s3'),
+  /** cloudinary://<api_key>:<api_secret>@<cloud_name>, from the Cloudinary dashboard. */
+  CLOUDINARY_URL: z
+    .string()
+    .regex(/^cloudinary:\/\/[^:@/]+:[^@/]+@[^/?#]+$/, 'must look like cloudinary://<api_key>:<api_secret>@<cloud_name>')
+    .optional(),
   S3_ENDPOINT: z.url().default('http://localhost:9000'),
   /** Endpoint baked into presigned URLs; must be reachable from the user's browser. */
   S3_PUBLIC_ENDPOINT: z.url().optional(),
@@ -72,7 +82,9 @@ const EnvSchema = z.object({
   S3_ACCESS_KEY: z.string().default('minioadmin'),
   S3_SECRET_KEY: z.string().default('minioadmin'),
   TICKET_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
-  EMAIL_TRANSPORT: z.enum(['smtp', 'log']).default('smtp'),
+  /** smtp (Mailpit locally), brevo (HTTPS API: works where SMTP ports are blocked), log (tests). */
+  EMAIL_TRANSPORT: z.enum(['smtp', 'brevo', 'log']).default('smtp'),
+  BREVO_API_KEY: z.string().min(1).optional(),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
   EMAIL_FROM: z.string().default('TicketFlow <tickets@ticketflow.dev>'),
@@ -104,11 +116,19 @@ export const cookieSecure = env.COOKIE_SECURE ?? isProduction;
 
 if (isProduction) {
   // Refuse to start production with the development defaults for secrets.
-  const weak = (['MOCK_WEBHOOK_SECRET', 'TICKET_QR_SECRET'] as const).filter((k) => env[k].includes('change-me'));
+  const weak = (['JWT_ACCESS_SECRET', 'MOCK_WEBHOOK_SECRET', 'TICKET_QR_SECRET'] as const).filter((k) => env[k].includes('change-me'));
   if (weak.length > 0 && process.env.ALLOW_DEV_SECRETS !== 'true') {
     console.error(`Refusing to start in production with default secrets: ${weak.join(', ')} (set ALLOW_DEV_SECRETS=true for local demos)`);
     process.exit(1);
   }
+}
+if (env.EMAIL_TRANSPORT === 'brevo' && !env.BREVO_API_KEY) {
+  console.error('EMAIL_TRANSPORT=brevo requires BREVO_API_KEY');
+  process.exit(1);
+}
+if (env.STORAGE_DRIVER === 'cloudinary' && !env.CLOUDINARY_URL) {
+  console.error('STORAGE_DRIVER=cloudinary requires CLOUDINARY_URL');
+  process.exit(1);
 }
 if (env.PAYMENT_PROVIDER === 'razorpay' && !(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET)) {
   console.error('PAYMENT_PROVIDER=razorpay requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET');

@@ -1,0 +1,94 @@
+# Render Blueprint (free plan): Dashboard -> New -> Blueprint -> pick this repo.
+# Full walkthrough, including the other free services: docs/deployment.md
+#
+# One web service runs the API AND the worker (dist/src/all.js): Render's free plan has no
+# background workers and no pre-deploy step, so all.js applies migrations, then starts both.
+# The service sleeps after 15 idle minutes and wakes on the next request (~30-60 s).
+# Postgres (Neon), Redis (Redis Cloud), storage (Cloudinary), email (Brevo) and the web app
+# (Vercel) are external; their settings are entered at Blueprint creation (sync: false).
+
+services:
+  - type: web
+    name: ticketflow-api
+    runtime: docker
+    plan: free
+    region: oregon
+    # Build context is the repo root: the Dockerfile needs the workspace lockfile.
+    dockerContext: .
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerCommand: node dist/src/all.js
+    # /live, not /ready: /ready queries Postgres, so frequent checks would keep Neon awake.
+    # The DB is still verified at boot: migrations must succeed before anything listens.
+    healthCheckPath: /health/live
+    buildFilter:
+      paths:
+        - apps/api/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      # Render terminates TLS at its proxy (and the Vercel function proxies in front of that).
+      - key: TRUST_PROXY
+        value: "true"
+
+      # ---- Postgres: Neon DIRECT connection string (host without "-pooler"),
+      # ending in ?sslmode=verify-full. Direct, because migrations take an advisory lock.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_POOL_MAX
+        value: "10"
+      # Neon may need a moment to wake a suspended compute.
+      - key: DATABASE_CONNECT_TIMEOUT_MS
+        value: "15000"
+
+      # ---- Redis: Redis Cloud, redis://default:<password>@<host>:<port>
+      # The database's eviction policy must be "noeviction" (BullMQ requirement).
+      - key: REDIS_URL
+        sync: false
+      # Keep finished-job history small: the free database is 30 MB.
+      - key: QUEUE_KEEP_COMPLETED
+        value: "200"
+      - key: QUEUE_KEEP_FAILED
+        value: "500"
+
+      # ---- Secrets: generated once on first sync, then kept.
+      # Rotating JWT_ACCESS_SECRET signs everyone out; rotating TICKET_QR_SECRET voids issued QR codes.
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: TICKET_QR_SECRET
+        generateValue: true
+      - key: MOCK_WEBHOOK_SECRET
+        generateValue: true
+      # GET /metrics is public on the internet otherwise.
+      - key: METRICS_TOKEN
+        generateValue: true
+
+      # ---- Payments: the mock gateway "calls back" to this same process.
+      - key: PAYMENT_PROVIDER
+        value: mock
+      - key: API_BASE_URL
+        value: http://localhost:10000
+
+      # ---- Ticket PDFs: Cloudinary (private "authenticated" raw files, signed expiring downloads).
+      # CLOUDINARY_URL = cloudinary://<api_key>:<api_secret>@<cloud_name> (Dashboard -> API Keys).
+      - key: STORAGE_DRIVER
+        value: cloudinary
+      - key: CLOUDINARY_URL
+        sync: false
+
+      # ---- Email: Brevo over HTTPS (Render's free plan blocks outbound SMTP ports).
+      - key: EMAIL_TRANSPORT
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      # Must be a sender verified in Brevo, e.g. "TicketFlow <you@gmail.com>".
+      - key: EMAIL_FROM
+        sync: false
+
+      # ---- The Vercel URL (links in emails), e.g. https://ticketflow-demo.vercel.app
+      - key: WEB_BASE_URL
+        sync: false

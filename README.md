@@ -73,6 +73,12 @@ npm run dev:worker        # terminal 3
 npm run dev:web           # terminal 4: http://localhost:5173 (proxies /api)
 ```
 
+## Deploy (free tiers)
+
+Render (API + worker in one process, `dist/src/all.js`), Neon, Redis Cloud, Cloudinary (ticket
+PDFs), Brevo and Vercel (SPA + `/api` proxy function). Blueprint: [`render.yaml`](render.yaml).
+Step-by-step: **[docs/deployment.md](docs/deployment.md)**.
+
 ## Scripts (repo root)
 | Script | What it does |
 |---|---|

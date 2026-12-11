@@ -32,14 +32,64 @@ export class SmtpMailer implements Mailer {
   }
 }
 
+/** Splits `Name <addr@x>` (or a bare address) into Brevo's sender shape. */
+export function parseAddress(from: string): { name?: string; email: string } {
+  const match = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from);
+  if (!match) return { email: from.trim() };
+  const [, name, email] = match as unknown as [string, string, string];
+  return name ? { name, email: email.trim() } : { email: email.trim() };
+}
+
+/**
+ * Brevo's transactional email API over HTTPS. For hosts that block outbound SMTP ports
+ * (Render's free plan blocks 25, 465 and 587). The sender address must be verified in Brevo.
+ * A non-2xx response throws, so the job retries with backoff and finally lands in the DLQ.
+ */
+export class BrevoMailer implements Mailer {
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async send(message: EmailMessage): Promise<void> {
+    const res = await this.fetchImpl('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': this.apiKey, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: parseAddress(env.EMAIL_FROM),
+        to: [{ email: message.to }],
+        subject: message.subject,
+        textContent: message.text,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 500);
+      throw new Error(`Brevo responded ${res.status}: ${detail}`);
+    }
+  }
+}
+
 let mailer: Mailer | undefined;
 
 export function setMailer(next: Mailer): void {
   mailer = next;
 }
 
+function createMailer(): Mailer {
+  switch (env.EMAIL_TRANSPORT) {
+    case 'log':
+      return new LogMailer();
+    case 'brevo':
+      // env.ts refuses to start without the key when EMAIL_TRANSPORT=brevo.
+      return new BrevoMailer(env.BREVO_API_KEY ?? '');
+    case 'smtp':
+      return new SmtpMailer();
+  }
+}
+
 export function getMailer(): Mailer {
-  mailer ??= env.EMAIL_TRANSPORT === 'log' ? new LogMailer() : new SmtpMailer();
+  mailer ??= createMailer();
   return mailer;
 }
 

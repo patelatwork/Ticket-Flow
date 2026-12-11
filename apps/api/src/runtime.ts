@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import { getObjectStorage, S3ObjectStorage, setObjectStorage } from './lib/storage.js';
+import { createObjectStorage, getObjectStorage, setObjectStorage } from './lib/storage.js';
 import { logger } from './lib/logger.js';
 import { RedisSeatMapCache, setSeatMapCache } from './modules/events/seat-map-cache.js';
 import { RedisSeatChangeBus } from './modules/live/redis-seat-bus.js';
@@ -40,7 +40,7 @@ export function createRuntime(opts: { subscriber: boolean }): Runtime {
   addSeatChangeHook((change) => cache.invalidate(change.eventId));
   setSeatChangeBus(new RedisSeatChangeBus(redis, subscriber));
 
-  setObjectStorage(new S3ObjectStorage());
+  setObjectStorage(createObjectStorage());
 
   return {
     redis,
@@ -53,7 +53,10 @@ export function createRuntime(opts: { subscriber: boolean }): Runtime {
   };
 }
 
-/** MinIO may start after us; retry bucket creation in the background instead of failing boot. */
+/**
+ * MinIO may start after us; retry bucket creation (or, for Cloudinary, a credentials check) in
+ * the background instead of failing boot.
+ */
 export function ensureBucketInBackground(): void {
   const attempt = (n: number): void => {
     getObjectStorage()
